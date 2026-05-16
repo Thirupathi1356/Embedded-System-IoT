@@ -1,0 +1,115 @@
+#define BLYNK_TEMPLATE_ID "TMPL3SytLuEvx"
+#define BLYNK_TEMPLATE_NAME "IoT Health Care"
+#define BLYNK_AUTH_TOKEN "k1vCz9Mb8qVzSBKqA6bFy9Sy4kl4JCuQ"
+
+#include <WiFi.h>
+#include <BlynkSimpleEsp32.h>
+#include <DHT.h>
+#include <OneWire.h>
+#include <DallasTemperature.h>
+
+// MAX30100
+#include <Wire.h>
+#include "MAX30100_PulseOximeter.h"
+
+PulseOximeter pox;
+bool maxConnected = false;
+
+// WiFi
+char ssid[] = "-----";
+char pass[] = "-----";
+
+// DHT11
+#define DHTPIN 4
+#define DHTTYPE DHT11
+DHT dht(DHTPIN, DHTTYPE);
+
+// DS18B20
+#define ONE_WIRE_BUS 5
+OneWire oneWire(ONE_WIRE_BUS);
+DallasTemperature sensors(&oneWire);
+
+BlynkTimer timer;
+
+// Heart rate variables
+float beatAvg = 0;
+
+// Beat detection callback
+void onBeatDetected() {
+  Serial.println("Beat detected!");
+}
+
+void sendData() {
+  float humidity = dht.readHumidity();
+  float temp = dht.readTemperature();
+
+  sensors.requestTemperatures();
+  float bodyTemp = sensors.getTempCByIndex(0);
+
+  float spo2 = 0;
+
+  // MAX30100 data
+  if (maxConnected) {
+    pox.update();
+    beatAvg = pox.getHeartRate();
+    spo2 = pox.getSpO2();
+  }
+
+  Serial.println("------ DATA ------");
+  Serial.print("Humidity: "); Serial.println(humidity);
+  Serial.print("Room Temp: "); Serial.println(temp);
+  Serial.print("Body Temp: "); Serial.println(bodyTemp);
+
+  if (maxConnected) {
+    Serial.print("Heart Rate: "); Serial.println(beatAvg);
+    Serial.print("SpO2: "); Serial.println(spo2);
+  } else {
+    Serial.println("MAX30100 NOT CONNECTED");
+  }
+
+  // Send to Blynk
+  Blynk.virtualWrite(V2, bodyTemp);
+  Blynk.virtualWrite(V3, humidity);
+  Blynk.virtualWrite(V4, temp);
+
+  if (maxConnected) {
+    Blynk.virtualWrite(V0, beatAvg);
+    Blynk.virtualWrite(V1, spo2);
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  Serial.println("System Started");
+
+  Wire.begin(21, 22);
+
+  Blynk.begin(BLYNK_AUTH_TOKEN, ssid, pass);
+
+  dht.begin();
+  sensors.begin();
+
+  Serial.println("Initializing MAX30100...");
+
+  if (!pox.begin()) {
+    Serial.println("MAX30100 NOT FOUND");
+    Serial.println("Continuing without MAX30100...");
+    maxConnected = false;
+  } else {
+    Serial.println("MAX30100 Found!");
+    maxConnected = true;
+    pox.setOnBeatDetectedCallback(onBeatDetected);
+  }
+
+  timer.setInterval(2000L, sendData);
+}
+
+void loop() {
+  Blynk.run();
+  timer.run();
+
+  // IMPORTANT: must run continuously
+  if (maxConnected) {
+    pox.update();
+  }
+}
